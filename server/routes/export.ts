@@ -1,15 +1,34 @@
 import { Router } from "express";
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import { getSession } from "../store";
+import { isValidUUID } from "../lib/validation";
 
 export const exportRouter = Router();
 
+/** Escape CSV fields to prevent formula injection in Excel */
+function escapeCsv(field: string): string {
+  // Prefix formula-trigger characters with a single quote
+  if (/^[=+\-@\t\r]/.test(field)) {
+    field = "'" + field;
+  }
+  // Quote fields containing commas, quotes, or newlines
+  if (/[,"\n]/.test(field)) {
+    return '"' + field.replace(/"/g, '""') + '"';
+  }
+  return field;
+}
+
 exportRouter.post("/export", async (req, res) => {
   try {
-    const { sessionId, format } = req.body as { sessionId: string; format: "pdf" | "csv" };
+    const { sessionId, format } = req.body;
 
-    if (!sessionId) {
-      res.status(400).json({ error: "Session ID required" });
+    if (!isValidUUID(sessionId)) {
+      res.status(400).json({ error: "Valid session ID required" });
+      return;
+    }
+
+    if (format !== "pdf" && format !== "csv") {
+      res.status(400).json({ error: "Format must be 'pdf' or 'csv'" });
       return;
     }
 
@@ -24,7 +43,7 @@ exportRouter.post("/export", async (req, res) => {
         "Date,Employer,Gross Pay,Income Tax,National Insurance",
         ...session.records.map(
           (r) =>
-            `${r.date},"${r.employer}",${r.grossPay.toFixed(2)},${r.incomeTax.toFixed(2)},${r.nationalInsurance.toFixed(2)}`
+            `${escapeCsv(r.date)},${escapeCsv(r.employer)},${r.grossPay.toFixed(2)},${r.incomeTax.toFixed(2)},${r.nationalInsurance.toFixed(2)}`
         ),
       ];
 
@@ -141,7 +160,7 @@ exportRouter.post("/export", async (req, res) => {
     res.setHeader("Content-Disposition", 'attachment; filename="tax_report.pdf"');
     res.send(Buffer.from(pdfBytes));
   } catch (err: any) {
-    console.error("Export error:", err);
-    res.status(500).json({ error: "Export failed: " + err.message });
+    console.error("Export error:", err.message);
+    res.status(500).json({ error: "Export failed" });
   }
 });

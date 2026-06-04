@@ -5,6 +5,7 @@ import * as XLSX from "xlsx";
 import { parse as csvParse } from "csv-parse/sync";
 import { getSession } from "../store";
 import { groupRecordsByTaxYear } from "../lib/taxCalculator";
+import { isValidUUID, sanitizeError, sanitizeForPrompt } from "../lib/validation";
 import type { PaymentRecord, UploadedFile } from "../types";
 
 export const extractRouter = Router();
@@ -149,7 +150,7 @@ async function extractFromPdf(
       messages: [
         {
           role: "user",
-          content: `Extract all payment records from this HMRC document:\n\n${text}`,
+          content: `Extract all payment records from this HMRC document:\n\n${sanitizeForPrompt(text)}`,
         },
       ],
       system: EXTRACTION_PROMPT,
@@ -231,8 +232,8 @@ extractRouter.post("/extract", async (req, res) => {
     const apiKey = process.env.ANTHROPIC_API_KEY;
     const { sessionId } = req.body;
 
-    if (!sessionId) {
-      res.status(400).json({ error: "Session ID required" });
+    if (!isValidUUID(sessionId)) {
+      res.status(400).json({ error: "Valid session ID required" });
       return;
     }
 
@@ -286,8 +287,8 @@ extractRouter.post("/extract", async (req, res) => {
       totalRecords: allRecords.length,
     });
   } catch (err: any) {
-    console.error("Extract error:", err);
+    console.error("Extract error:", err.message);
     const status = err.status === 401 ? 401 : 500;
-    res.status(status).json({ error: err.message || "Extraction failed" });
+    res.status(status).json({ error: sanitizeError(err) });
   }
 });

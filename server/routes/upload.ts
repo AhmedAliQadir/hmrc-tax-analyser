@@ -5,19 +5,36 @@ import { createSession } from "../store";
 
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 20 * 1024 * 1024 },
+  limits: { fileSize: 10 * 1024 * 1024 }, // 10MB per file
 });
 
-const ALLOWED_MIMES = [
-  "application/pdf",
-  "image/jpeg",
-  "image/png",
-  "image/heic",
-  "image/heif",
-  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  "application/vnd.ms-excel",
-  "text/csv",
-];
+const ALLOWED_EXTENSIONS = new Set([
+  "pdf", "jpg", "jpeg", "png", "heic", "xlsx", "xls", "csv",
+]);
+
+// Magic byte signatures for file type verification
+const MAGIC_BYTES: Record<string, number[][]> = {
+  pdf: [[0x25, 0x50, 0x44, 0x46]], // %PDF
+  jpg: [[0xFF, 0xD8, 0xFF]],
+  jpeg: [[0xFF, 0xD8, 0xFF]],
+  png: [[0x89, 0x50, 0x4E, 0x47]],
+  xlsx: [[0x50, 0x4B, 0x03, 0x04]], // ZIP (OOXML)
+  xls: [[0xD0, 0xCF, 0x11, 0xE0]], // OLE2
+};
+
+function verifyMagicBytes(buffer: Buffer, ext: string): boolean {
+  const signatures = MAGIC_BYTES[ext];
+  // CSV and HEIC don't have reliable magic bytes — skip check
+  if (!signatures) return true;
+  return signatures.some((sig) =>
+    sig.every((byte, i) => buffer.length > i && buffer[i] === byte)
+  );
+}
+
+/** Sanitize filename to prevent path traversal */
+function sanitizeFilename(name: string): string {
+  return name.replace(/[^\w.\-]/g, "_").slice(0, 255);
+}
 
 export const uploadRouter = Router();
 
@@ -40,16 +57,25 @@ uploadRouter.post("/upload", (req, res, next) => {
       return;
     }
 
-    // Validate file types
-    for (const file of files) {
-      const ext = file.originalname.toLowerCase().split(".").pop();
-      const isAllowed =
-        ALLOWED_MIMES.includes(file.mimetype) ||
-        ["pdf", "jpg", "jpeg", "png", "heic", "xlsx", "xls", "csv"].includes(ext || "");
+    if (files.length > 10) {
+      res.status(400).json({ error: "Maximum 10 files per upload" });
+      return;
+    }
 
-      if (!isAllowed) {
+    // Validate file types by extension AND magic bytes
+    for (const file of files) {
+      const ext = file.originalname.toLowerCase().split(".").pop() || "";
+
+      if (!ALLOWED_EXTENSIONS.has(ext)) {
         res.status(400).json({
-          error: `Unsupported file type: ${file.originalname}. Accepted: PDF, JPEG, PNG, HEIC, XLSX, CSV`,
+          error: `Unsupported file type: ${sanitizeFilename(file.originalname)}. Accepted: PDF, JPEG, PNG, HEIC, XLSX, CSV`,
+        });
+        return;
+      }
+
+      if (!verifyMagicBytes(file.buffer, ext)) {
+        res.status(400).json({
+          error: `File content does not match extension for: ${sanitizeFilename(file.originalname)}`,
         });
         return;
       }
@@ -60,13 +86,13 @@ uploadRouter.post("/upload", (req, res, next) => {
 
     const fileMeta = files.map((file) => {
       session.files.push({
-        originalName: file.originalname,
+        originalName: sanitizeFilename(file.originalname),
         mimeType: file.mimetype,
         buffer: file.buffer,
       });
 
       return {
-        name: file.originalname,
+        name: sanitizeFilename(file.originalname),
         type: file.mimetype,
         size: file.size,
       };
@@ -74,7 +100,7 @@ uploadRouter.post("/upload", (req, res, next) => {
 
     res.json({ sessionId, files: fileMeta });
   } catch (err: any) {
-    console.error("Upload error:", err);
-    res.status(500).json({ error: "Upload failed: " + err.message });
+    console.error("Upload error:", err.message);
+    res.status(500).json({ error: "Upload failed" });
   }
 });

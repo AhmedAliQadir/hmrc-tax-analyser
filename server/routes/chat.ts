@@ -1,6 +1,7 @@
 import { Router } from "express";
 import Anthropic from "@anthropic-ai/sdk";
 import { getSession } from "../store";
+import { validateChatRequest, sanitizeError } from "../lib/validation";
 
 export const chatRouter = Router();
 
@@ -19,16 +20,17 @@ chatRouter.post("/chat", async (req, res) => {
   try {
     const apiKey = process.env.ANTHROPIC_API_KEY;
     if (!apiKey) {
-      res.status(500).json({ error: "ANTHROPIC_API_KEY not configured on server" });
+      res.status(500).json({ error: "AI service not configured" });
       return;
     }
 
-    const { sessionId, message, history } = req.body;
-
-    if (!sessionId || !message) {
-      res.status(400).json({ error: "Session ID and message required" });
+    const validated = validateChatRequest(req.body);
+    if (!validated) {
+      res.status(400).json({ error: "Invalid request. Session ID and message (max 5000 chars) required." });
       return;
     }
+
+    const { sessionId, message, history } = validated;
 
     const session = getSession(sessionId);
     if (!session) {
@@ -41,15 +43,10 @@ chatRouter.post("/chat", async (req, res) => {
 
     const client = new Anthropic({ apiKey });
 
-    // Build messages from history
+    // Build messages from validated history
     const messages: Anthropic.MessageParam[] = [];
-    if (history && Array.isArray(history)) {
-      for (const msg of history) {
-        messages.push({
-          role: msg.role as "user" | "assistant",
-          content: msg.content,
-        });
-      }
+    for (const msg of history) {
+      messages.push({ role: msg.role, content: msg.content });
     }
     messages.push({ role: "user", content: message });
 
@@ -65,9 +62,9 @@ chatRouter.post("/chat", async (req, res) => {
 
     res.json({ response: responseText });
   } catch (err: any) {
-    console.error("Chat error:", err);
+    console.error("Chat error:", err.message);
     const status = err.status === 401 ? 401 : 500;
-    res.status(status).json({ error: err.message || "Chat failed" });
+    res.status(status).json({ error: sanitizeError(err) });
   }
 });
 

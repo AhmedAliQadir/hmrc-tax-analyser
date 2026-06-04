@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { getSession } from "../store";
 import { calculateAllTaxYears } from "../lib/taxCalculator";
+import { isValidUUID } from "../lib/validation";
 
 export const calculateRouter = Router();
 
@@ -8,8 +9,8 @@ calculateRouter.post("/calculate", async (req, res) => {
   try {
     const { sessionId } = req.body;
 
-    if (!sessionId) {
-      res.status(400).json({ error: "Session ID required" });
+    if (!isValidUUID(sessionId)) {
+      res.status(400).json({ error: "Valid session ID required" });
       return;
     }
 
@@ -38,7 +39,7 @@ calculateRouter.post("/calculate", async (req, res) => {
       totalNIRefund: Math.round(totalNIRefund * 100) / 100,
     });
   } catch (err: any) {
-    console.error("Calculate error:", err);
-    res.status(500).json({ error: "Calculation failed: " + err.message });
+    console.error("Calculate error:", err.message);
+    res.status(500).json({ error: "Calculation failed" });
   }
 });
